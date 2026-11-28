@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 import random
 from datetime import datetime, timedelta, timezone
 from functools import cache
@@ -140,25 +141,59 @@ def search_graph(query: str) -> str:
         return json.dumps({"error": api_error_message(e.code)}, ensure_ascii=False)
 
 
+def quiz_lectures() -> list[int]:
+    """確認問題を作れる回（用語集に用語がある回）の一覧。"""
+    return sorted({e["lecture"] for e in load_glossary()})
+
+
+def quiz_out_of_range_message(lecture: int) -> str:
+    """問題を作れない回を指定されたときに返す文。モデルが次に何をすべきかまで書く。"""
+    available = quiz_lectures()
+    names = "、".join(f"第{n}回" for n in available)
+    if lecture < 1:
+        reason = f"lecture={lecture} という回はありません（回の番号は 1 以上の整数）。"
+    elif lecture > available[-1]:
+        reason = f"第{lecture}回は、用語集にある回（第{available[0]}〜{available[-1]}回）の範囲外です。"
+    else:
+        reason = f"第{lecture}回の用語は、用語集にまだ登録されていません。"
+    return (
+        f"問題を作れませんでした: {reason}"
+        f"問題を作れる回は {names} です。"
+        "別の回で勝手に作り直さず、この中から選ぶよう利用者に伝えてください。"
+    )
+
+
 def make_quiz(lecture: int) -> str:
     """指定した回（1始まりの整数）の用語から確認問題を1問作り、問題と答えを返す。
 
     「第2回の確認問題を出して」「第3回の復習クイズがほしい」のように、
     復習用の問題を求められたときに使う。lecture には回の番号を入れる（例: 2）。
     返り値の answer は採点用なので、利用者が答えるまでは見せない。
+    問題を作れない回のときは、理由と、問題を作れる回の一覧を返す。
     """
     terms = [e for e in load_glossary() if e["lecture"] == lecture]
     if not terms:
-        available = sorted({e["lecture"] for e in load_glossary()})
-        return (
-            f"第{lecture}回の用語は用語集にありません。"
-            f"問題を作れる回: {', '.join(f'第{n}回' for n in available)}"
-        )
+        message = quiz_out_of_range_message(lecture)
+        # 第6回 宿題（実装）の比較用: 範囲外の伝え方を環境変数 AIE_QUIZ_ERROR で切り替える。
+        # MCP サーバーは別プロセスなので、シェルの export ではなく app/mcp_servers.json の "env" で渡す
+        #   未設定        : return で返す（[tool return] に出る）
+        #   "value_error" : ValueError を raise（MCP サーバーは中身を隠し、モデルには
+        #                   「Error executing tool make_quiz」だけが渡る）
+        #   "tool_error"  : MCP の ToolError を raise（モデルにメッセージ付きのエラーが渡る）
+        mode = os.environ.get("AIE_QUIZ_ERROR", "")
+        if mode == "value_error":
+            raise ValueError(message)
+        if mode == "tool_error":
+            from mcp.server.mcpserver.exceptions import ToolError
+
+            raise ToolError(message)
+        return message
     term = random.choice(terms)
     return json.dumps(
         {"question": f"「{term['term']}」の意味は？", "answer": term["definition"]},
         ensure_ascii=False,
     )
+
 
 def save_learning_log(title: str, content: str) -> str:
     """学習の記録を learning_log/ フォルダに保存する（今日の日付のファイルに追記する）。
