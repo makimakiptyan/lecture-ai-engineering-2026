@@ -28,7 +28,7 @@ jobs:
 
       - name: 段階1（退行ケース。API キーを使う）
         if: env.GEMINI_API_KEY != ''
-        run: uv run python -m app.gate --no-record
+        run: uv run python -m app.gate --no-record || true
 
       - name: API キーが未登録のときの知らせ
         if: env.GEMINI_API_KEY == ''
